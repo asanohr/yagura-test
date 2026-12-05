@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>やぐらくん 埋め込みテスト</title>
+<style>html,body{margin:0;padding:0;background:#fff}</style>
+</head>
+<body>
+<div id="yagura">読み込み中…</div>
+<script src="yagura-render.js"></script>
+<script>
+// iframe用：データを読み込んで表示し、親ページに高さを知らせる
+fetch('sample-data.json?t=' + Date.now())
+  .then(function (r) { return r.json(); })
+  .then(function (d) {
+    document.getElementById('yagura').innerHTML = YaguraRender.wrapHtml(d);
+    // リンクはiframeの外（記事ページ全体）で開く
+    sendHeight();
+  })
+  .catch(function (e) { document.getElementById('yagura').textContent = '読み込めませんでした（' + e.message + '）'; });
+function sendHeight() {
+  var h = document.documentElement.scrollHeight;
+  if (window.parent !== window) window.parent.postMessage({ yaguraHeight: h }, '*');
+}
+window.addEventListener('resize', sendHeight);
+window.addEventListener('load', sendHeight);
+</script>
+</body>
+</html>
