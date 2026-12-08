@@ -7,10 +7,11 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   // ── 見た目の定数（やぐらくん本体の左側タイプと同じ値）──
   var HEADER_H = 80, NAME_W = 188;
   var RED = '#c0392b', GRAY = '#555';
+  var DBL_FINAL_W_DEFAULT = 60;
   var FONT = "'Hiragino Kaku Gothic ProN','Hiragino Sans',Meiryo,'Noto Sans JP',sans-serif";
 
   function esc(s) {
@@ -67,8 +68,63 @@
       return '<a class="yg-link ' + cls + '" href="' + esc(url) + '" target="' + target + '"' + (target === '_blank' ? ' rel="noopener"' : '') + '><title>' + esc(title) + '</title>';
     }
 
+    var W = 0, H = 0, minX = 0, slots = [];
+    var body = [], links2 = [];
+    function line(x1, y1, x2, y2, c, w) {
+      body.push('<line x1="' + r1(x1) + '" y1="' + r1(y1) + '" x2="' + r1(x2) + '" y2="' + r1(y2) + '" stroke="' + c + '" stroke-width="' + w + '" stroke-linecap="round"/>');
+    }
+    function scoreText(x, y, v, red, anchor) {
+      body.push('<text x="' + r1(x) + '" y="' + r1(y) + '" font-size="' + sfs + '" font-weight="bold" font-family="sans-serif" dominant-baseline="central"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + ' fill="' + (red ? RED : GRAY) + '">' + esc(v) + '</text>');
+    }
+    // 試合前の日付・球場（2行）。up=true で横棒の上、false で下。anchor='end' は縦線の左側に右揃え
+    function schedText(key, mt, x, yM, up, anchor) {
+      var sc = sched[key];
+      if (!(opts.showSchedule && sc && !mt.winner && mt.team1 && mt.team2) || inTrim(x, yM)) return;
+      var ya = up ? [yM - 17, yM - 6] : [yM + 13, yM + 24];
+      [sc.date || '', sc.venue || ''].forEach(function (t, i) {
+        if (t) body.push('<text class="yg-sched" x="' + r1(x) + '" y="' + r1(ya[i]) + '" font-size="10.5"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + ' fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(t) + '</text>');
+      });
+    }
+    function matchTitle(r, mt) {
+      return mt.winner
+        ? labels[r - 1] + '　' + mt.team1 + ' ' + mt.score1 + '－' + mt.score2 + ' ' + mt.team2 + '（詳報へ）'
+        : labels[r - 1] + '　' + (mt.team1 || '') + '－' + (mt.team2 || '') + '（記事へ）';
+    }
+    function labelText(key, x, yM, anchor) {
+      var lb = lbls[key];
+      if (!lb || !lb.text) return;
+      var lfs = lb.fontSize || 16;
+      body.push('<text x="' + r1(x) + '" y="' + r1(yM + lfs * 0.35) + '" font-size="' + lfs + '" font-weight="bold" text-anchor="' + anchor + '" fill="#000">' + esc(lb.text) + '</text>');
+    }
+    var lbls = D.matchLabels || {};
+    // ── 校名（均等割り）：全角1文字=fs幅とみなし1文字ずつ位置を指定 ──
+    function nameText(name, boxRight, y) {
+      var chars = Array.from(name || ''), boxW = fs * nbc, boxLeft = boxRight - boxW;
+      var base = ' y="' + r1(y) + '" font-size="' + fs + '" dominant-baseline="central" fill="#222"';
+      if (!chars.length) return '';
+      if (chars.length === 1) return '<text x="' + r1(boxLeft + boxW / 2) + '"' + base + ' text-anchor="middle">' + esc(name) + '</text>';
+      if (textW(name, fs) > boxW * 0.97 || chars.length > Math.round(nbc))
+        return '<text x="' + r1(boxLeft) + '"' + base + ' textLength="' + r1(boxW) + '" lengthAdjust="spacingAndGlyphs">' + esc(name) + '</text>';
+      var ws = chars.map(function (c) { return textW(c, fs); }), tot = ws.reduce(function (a, b) { return a + b; }, 0);
+      var gap = (boxW - tot) / (chars.length - 1), xs = [], cx = boxLeft;
+      for (var i = 0; i < chars.length; i++) { xs.push(r1(cx)); cx += ws[i] + gap; }
+      return '<text x="' + xs.join(' ') + '"' + base + '>' + esc(name) + '</text>';
+    }
+    // boxRight を省略すると左側（従来どおり）。右の山では boxLeft から右へ並べる
+    function teamCell(name, y, boxRight) {
+      if (boxRight == null) boxRight = NAME_W - 5;
+      var t = nameText(name, boxRight, y);
+      var url = teamUrl(name), bx = boxRight - fs * nbc;
+      if (!url || inTrim(bx + fs * nbc / 2, y)) return t;
+      links2.push(aOpen(url, 'yg-team', name + 'の記事一覧へ') +
+        '<rect class="yg-hit" x="' + r1(bx - 4) + '" y="' + r1(y - RH / 2) + '" width="' + r1(fs * nbc + 8) + '" height="' + RH + '" rx="4"/>' + t + '</a>');
+      return '';
+    }
+
+    // ================= 左側タイプ =================
+    function drawSingle() {
     // ── スロット（シード=1、通常=2）──
-    var slots = [];
+    slots = [];
     for (var m = 0; m < n / 2; m++) {
       var mm = M['1_' + m];
       if (mm && mm.isBye) slots.push({ type: 'seed', m: m });
@@ -84,35 +140,8 @@
     }
     function roundX(r) { return NAME_W + r * RW; }
 
-    var W = NAME_W + (nr + 1) * RW + 160;
-    var H = HEADER_H + slots.length * RH + 50;
-    var minX = 0;
-    var body = [], links2 = [];
-    function line(x1, y1, x2, y2, c, w) {
-      body.push('<line x1="' + r1(x1) + '" y1="' + r1(y1) + '" x2="' + r1(x2) + '" y2="' + r1(y2) + '" stroke="' + c + '" stroke-width="' + w + '" stroke-linecap="round"/>');
-    }
-
-    // ── 校名（均等割り）：全角1文字=fs幅とみなし1文字ずつ位置を指定 ──
-    function nameText(name, boxRight, y) {
-      var chars = Array.from(name || ''), boxW = fs * nbc, boxLeft = boxRight - boxW;
-      var base = ' y="' + r1(y) + '" font-size="' + fs + '" dominant-baseline="central" fill="#222"';
-      if (!chars.length) return '';
-      if (chars.length === 1) return '<text x="' + r1(boxLeft + boxW / 2) + '"' + base + ' text-anchor="middle">' + esc(name) + '</text>';
-      if (textW(name, fs) > boxW * 0.97 || chars.length > Math.round(nbc))
-        return '<text x="' + r1(boxLeft) + '"' + base + ' textLength="' + r1(boxW) + '" lengthAdjust="spacingAndGlyphs">' + esc(name) + '</text>';
-      var ws = chars.map(function (c) { return textW(c, fs); }), tot = ws.reduce(function (a, b) { return a + b; }, 0);
-      var gap = (boxW - tot) / (chars.length - 1), xs = [], cx = boxLeft;
-      for (var i = 0; i < chars.length; i++) { xs.push(r1(cx)); cx += ws[i] + gap; }
-      return '<text x="' + xs.join(' ') + '"' + base + '>' + esc(name) + '</text>';
-    }
-    function teamCell(name, y) {
-      var t = nameText(name, NAME_W - 5, y);
-      var url = teamUrl(name), bx = NAME_W - 5 - fs * nbc;
-      if (!url || inTrim(bx + fs * nbc / 2, y)) return t;
-      links2.push(aOpen(url, 'yg-team', name + 'の記事一覧へ') +
-        '<rect class="yg-hit" x="' + r1(bx - 4) + '" y="' + r1(y - RH / 2) + '" width="' + r1(fs * nbc + 8) + '" height="' + RH + '" rx="4"/>' + t + '</a>');
-      return '';
-    }
+    W = NAME_W + (nr + 1) * RW + 160;
+    H = HEADER_H + slots.length * RH + 50;
 
     // ── 校名と入場線 ──
     for (var si = 0; si < slots.length; si++) {
@@ -131,7 +160,6 @@
     }
 
     // ── 各試合 ──
-    var lbls = D.matchLabels || {};
     for (var r = 1; r <= nr; r++) {
       var cnt = n / Math.pow(2, r), x = roundX(r);
       for (var m2 = 0; m2 < cnt; m2++) {
@@ -159,37 +187,175 @@
             else body.push(box);
           }
         }
-        // 試合メモ
-        var lb = lbls[key];
-        if (lb && lb.text) {
-          var lfs = lb.fontSize || 16;
-          body.push('<text x="' + r1(x - 6) + '" y="' + r1(yM + lfs * 0.35) + '" font-size="' + lfs + '" font-weight="bold" text-anchor="end" fill="#000">' + esc(lb.text) + '</text>');
-        }
-        // 試合前の日付・球場（設定でONのときだけ）
-        var sc = sched[key];
-        if (opts.showSchedule && sc && !mt.winner && mt.team1 && mt.team2 && !inTrim(x, yM)) {
-          var up = m2 % 2 === 0 || r === nr; // 次の縦線と重ならない側に置く
-          var l1 = sc.date || '', l2 = sc.venue || '';
-          var ya = up ? [yM - 17, yM - 6] : [yM + 13, yM + 24];
-          [l1, l2].forEach(function (t, i) {
-            if (t) body.push('<text class="yg-sched" x="' + r1(x + 5) + '" y="' + r1(ya[i]) + '" font-size="10.5" fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(t) + '</text>');
-          });
-        }
+        labelText(key, x - 6, yM, 'end');                       // 試合メモ
+        schedText(key, mt, x + 5, yM, m2 % 2 === 0 || r === nr); // 試合前の日付・球場（次の縦線と重ならない側）
         // 詳報（試合前は展望など）へのリンク
         if (mt.url && !inTrim(x, yM)) {
           var hy1 = Math.min(yT, yM - 16) - 4, hy2 = Math.max(yB, yM + 16) + 4;
-          var tt = mt.winner
-            ? labels[r - 1] + '　' + mt.team1 + ' ' + mt.score1 + '－' + mt.score2 + ' ' + mt.team2 + '（詳報へ）'
-            : labels[r - 1] + '　' + (mt.team1 || '') + '－' + (mt.team2 || '') + '（記事へ）';
+          var tt = matchTitle(r, mt);
           links2.push(aOpen(matchUrl(mt.url), 'yg-match', tt) +
             '<rect class="yg-hit" x="' + r1(x - 10) + '" y="' + r1(hy1) + '" width="' + r1(Math.max(RW - 4, 30)) + '" height="' + r1(hy2 - hy1) + '" rx="5"/></a>');
         }
       }
     }
 
+    }
+    // ================= 両側タイプ（中央が決勝）=================
+    function drawDouble() {
+      var halfN = n / 2, halfR = Math.log2(halfN), totalR = nr;
+      var lCnt = Math.floor(n / 4);           // 左の山の1回戦の試合数
+      var FBW = L.finalBarW > 0 ? L.finalBarW : DBL_FINAL_W_DEFAULT;
+      var lS = [], rS = [], m, mm;
+      for (m = 0; m < lCnt; m++) {
+        mm = M['1_' + m];
+        if (mm && mm.isBye) lS.push({ type: 'seed', m: m }); else { lS.push({ type: 'team', idx: m * 2 }); lS.push({ type: 'team', idx: m * 2 + 1 }); }
+      }
+      for (m = lCnt; m < halfN; m++) {
+        mm = M['1_' + m];
+        if (mm && mm.isBye) rS.push({ type: 'seed', m: m }); else { rS.push({ type: 'team', idx: m * 2 }); rS.push({ type: 'team', idx: m * 2 + 1 }); }
+      }
+      var rows = Math.max(lS.length, rS.length);
+      while (lS.length < rows) lS.push({ type: 'pad' });
+      while (rS.length < rows) rS.push({ type: 'pad' });
+      var offL = 0, offR = 0;
+      function sY(si) { return HEADER_H + (si + 0.5) * RH; }
+      function midY(r, ma) {
+        if (r === 0) {
+          var left = ma < lCnt * 2, sl = left ? lS : rS, si = -1;
+          for (var i = 0; i < sl.length; i++) if (sl[i].type === 'team' && sl[i].idx === ma) { si = i; break; }
+          return (si >= 0 ? sY(si) : HEADER_H + ((left ? ma : ma - lCnt * 2) + 0.5) * RH) + (left ? offL : offR);
+        }
+        if (r === 1) {
+          var x = M['1_' + ma];
+          if (!x) return HEADER_H + 0.5 * RH;
+          if (x.isBye) {
+            var lf = ma < lCnt, sl2 = lf ? lS : rS, sj = -1;
+            for (var j = 0; j < sl2.length; j++) if (sl2[j].type === 'seed' && sl2[j].m === ma) { sj = j; break; }
+            return (sj >= 0 ? sY(sj) : HEADER_H + 0.5 * RH) + (lf ? offL : offR);
+          }
+          return (midY(0, ma * 2) + midY(0, ma * 2 + 1)) / 2;
+        }
+        return (midY(r - 1, ma * 2) + midY(r - 1, ma * 2 + 1)) / 2;
+      }
+      // 左右の決勝進出の高さをそろえる
+      offR = midY(halfR, 0) - midY(halfR, 1);
+      W = 2 * NAME_W + 2 * halfR * RW + FBW * 2;
+      H = HEADER_H + rows * RH + Math.max(0, offR) + 50;
+      var CX = W / 2;
+      function lX(r) { return NAME_W + r * RW; }
+      function rX(r) { return W - NAME_W - r * RW; }
+      function won(r1m, isTop) { return r1m && r1m.winner && ((r1m.winner === 1 && isTop) || (r1m.winner === 2 && !isTop)); }
+
+      // 校名と入場線（左の山）
+      lS.forEach(function (sl, si) {
+        if (sl.type === 'pad') return;
+        var y = sY(si) + offL;
+        if (sl.type === 'seed') {
+          var r2 = M['2_' + Math.floor(sl.m / 2)], w = won(r2, sl.m % 2 === 0);
+          body.push(teamCell(M['1_' + sl.m].byeTeam || 'シード校', y));
+          line(NAME_W, y, NAME_W + 2 * RW, y, w ? RED : GRAY, w ? wLW : bLW);
+        } else {
+          var w1 = won(M['1_' + Math.floor(sl.idx / 2)], sl.idx % 2 === 0);
+          body.push(teamCell((D.teamNames || [])[sl.idx], y));
+          line(NAME_W, y, lX(1), y, w1 ? RED : GRAY, w1 ? wLW : bLW);
+        }
+      });
+      // 校名と入場線（右の山）：校名は枠の左端から並べる
+      var rBoxRight = W - NAME_W + 5 + fs * nbc;
+      rS.forEach(function (sl, si) {
+        if (sl.type === 'pad') return;
+        var y = sY(si) + offR;
+        if (sl.type === 'seed') {
+          var r2 = M['2_' + Math.floor(sl.m / 2)], w = won(r2, sl.m % 2 === 0);
+          body.push(teamCell(M['1_' + sl.m].byeTeam || 'シード校', y, rBoxRight));
+          line(W - NAME_W, y, rX(2), y, w ? RED : GRAY, w ? wLW : bLW);
+        } else {
+          var w1 = won(M['1_' + Math.floor(sl.idx / 2)], sl.idx % 2 === 0);
+          body.push(teamCell((D.teamNames || [])[sl.idx], y, rBoxRight));
+          line(W - NAME_W, y, rX(1), y, w1 ? RED : GRAY, w1 ? wLW : bLW);
+        }
+      });
+
+      function vertical(x, yT, yB, yM, mt) {
+        if (!mt.winner) line(x, yT, x, yB, GRAY, bLW);
+        else if (mt.winner === 1) { line(x, yT, x, yM, RED, wLW); line(x, yM, x, yB, GRAY, bLW); }
+        else { line(x, yT, x, yM, GRAY, bLW); line(x, yM, x, yB, RED, wLW); }
+      }
+      function matchLink(mt, r, x, yT, yB, yM, hx) {
+        if (!mt.url || inTrim(x, yM)) return;
+        var hy1 = Math.min(yT, yM - 16) - 4, hy2 = Math.max(yB, yM + 16) + 4;
+        links2.push(aOpen(matchUrl(mt.url), 'yg-match', matchTitle(r, mt)) +
+          '<rect class="yg-hit" x="' + r1(hx) + '" y="' + r1(hy1) + '" width="' + r1(Math.max(RW - 4, 30)) + '" height="' + r1(hy2 - hy1) + '" rx="5"/></a>');
+      }
+      // 各ラウンド（左右）
+      for (var r = 1; r <= halfR; r++) {
+        var cntL = lCnt / Math.pow(2, r - 1), cntR = (halfN - lCnt) / Math.pow(2, r - 1);
+        for (var side = 0; side < 2; side++) {
+          var cnt = side ? cntR : cntL, x = side ? rX(r) : lX(r);
+          for (var k = 0; k < cnt; k++) {
+            var ma = side ? cntL + k : k, key = r + '_' + ma, mt = M[key];
+            if (!mt || (r === 1 && mt.isBye)) continue;
+            var yT = midY(r - 1, ma * 2), yB = midY(r - 1, ma * 2 + 1), yM = (yT + yB) / 2;
+            vertical(x, yT, yB, yM, mt);
+            if (mt.score1 != null) {
+              var half = sfs / 2 + 2, sy1 = Math.min(yT, yM - half), sy2 = Math.max(yB, yM + half);
+              scoreText(side ? x - 5 : x + 5, sy1, mt.score1, mt.winner === 1, side ? 'end' : null);
+              scoreText(side ? x - 5 : x + 5, sy2, mt.score2, mt.winner === 2, side ? 'end' : null);
+            }
+            var oc = mt.winner ? RED : GRAY, ow = mt.winner ? wLW : bLW;
+            line(x, yM, r < halfR ? (side ? rX(r + 1) : lX(r + 1)) : CX, yM, oc, ow);
+            labelText(key, side ? x + 6 : x - 4, yM, side ? 'start' : 'end');
+            var up = ma % 2 === 0 || r === halfR;
+            schedText(key, mt, side ? x - 5 : x + 5, yM, up, side ? 'end' : null);
+            matchLink(mt, r, x, yT, yB, yM, side ? x - RW + 14 : x - 10);
+          }
+        }
+      }
+
+      // 決勝
+      var fk = totalR + '_0', fm = M[fk];
+      if (fm) {
+        var yL = midY(halfR, 0), yR = midY(halfR, 1), yF = (yL + yR) / 2;
+        vertical(CX, yL, yR, yF, fm);
+        var champ = fm.winner ? (fm.winner === 1 ? fm.team1 : fm.team2) : null;
+        var bw = 0, bh = 0;
+        if (champ) { bw = textW(champ, cfs) + 16; bh = Math.max(34, cfs + 14); }
+        if (fm.score1 != null && fm.score2 != null) {
+          var gap = 6, t1 = String(fm.score1), t2 = String(fm.score2);
+          var w1s = textW(t1, sfs), w2s = textW(t2, sfs), lBar = lX(halfR), rBar = rX(halfR);
+          var fitL = (CX - bw / 2 - gap - w1s) >= (lBar + gap), fitR = (CX + bw / 2 + gap + w2s) <= (rBar - gap);
+          var boxTop = yF - bh / 2 - 2, desc = sfs * 0.2;
+          function fin(t, x, y, anchor, red) {
+            body.push('<text x="' + r1(x) + '" y="' + r1(y - desc) + '" font-size="' + sfs + '" font-weight="bold" font-family="sans-serif" text-anchor="' + anchor + '" fill="' + (red ? RED : GRAY) + '">' + esc(t) + '</text>');
+          }
+          if (fitL) fin(t1, CX - bw / 2 - gap, yL - 3, 'end', fm.winner === 1);
+          else fin(t1, Math.max(CX - bw / 2, lBar + gap), Math.min(yL - 3, boxTop), 'start', fm.winner === 1);
+          if (fitR) fin(t2, CX + bw / 2 + gap, yR - 3, 'start', fm.winner === 2);
+          else fin(t2, Math.min(CX + bw / 2, rBar - gap), Math.min(yR - 3, boxTop), 'end', fm.winner === 2);
+        }
+        if (champ) {
+          body.push('<rect x="' + r1(CX - bw / 2) + '" y="' + r1(yF - bh / 2) + '" width="' + r1(bw) + '" height="' + r1(bh) + '" rx="6" fill="#fff8e1" stroke="#f9a825" stroke-width="2"/>' +
+            '<text x="' + r1(CX) + '" y="' + r1(yF) + '" font-size="' + cfs + '" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="' + RED + '">' + esc(champ) + '</text>');
+        }
+        // 試合前：中央の上に「日付 球場」
+        var fsc = sched[fk];
+        if (opts.showSchedule && fsc && !fm.winner && fm.team1 && fm.team2 && !inTrim(CX, yF)) {
+          var ft = ((fsc.date || '') + ' ' + (fsc.venue || '')).trim();
+          if (ft) body.push('<text class="yg-sched" x="' + r1(CX) + '" y="' + r1(Math.min(yL, yR) - 8) + '" font-size="10.5" text-anchor="middle" fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(ft) + '</text>');
+        }
+        // 決勝のリンク：優勝校の枠と中央の縦線のまわり → 決勝の詳報
+        if (fm.url && !inTrim(CX, yF)) {
+          var hw = Math.max(bw / 2, 20) + 6, hy1 = Math.min(yL, yF - bh / 2) - 6, hy2 = Math.max(yR, yF + bh / 2) + 6;
+          links2.push(aOpen(matchUrl(fm.url), 'yg-match yg-final', matchTitle(totalR, fm)) +
+            '<rect class="yg-hit" x="' + r1(CX - hw) + '" y="' + r1(hy1) + '" width="' + r1(hw * 2) + '" height="' + r1(hy2 - hy1) + '" rx="6"/></a>');
+        }
+      }
+    }
+    if (D.bracketType === 'double') drawDouble(); else drawSingle();
+
     // ── ブロック名（縦書き）──
     var blk = D.blocks;
-    if (blk && blk.show && blk.items && blk.items.length) {
+    if (D.bracketType !== 'double' && blk && blk.show && blk.items && blk.items.length) {
       var nameLeft = NAME_W - 5 - fs * nbc, lbw = 27, lcx = nameLeft - 8 - lbw / 2, s0 = 0;
       minX = Math.min(minX, lcx - lbw / 2 - 4);
       blk.items.forEach(function (it) {
@@ -267,15 +433,21 @@
     '.yg-wrap .yg-link{cursor:pointer}' +
     '.yg-wrap .yg-team:hover text{fill:#1a5fb4}' +
     '.yg-wrap a.yg-team:hover .yg-hit{fill:rgba(26,95,180,.08)}' +
-    '.yg-wrap .yg-match:hover .yg-hit,.yg-wrap .yg-match:focus .yg-hit{fill:rgba(249,168,37,.25);stroke:#f9a825;stroke-width:1.5}';
+    '.yg-wrap .yg-match:hover .yg-hit,.yg-wrap .yg-match:focus .yg-hit{fill:rgba(249,168,37,.25);stroke:#f9a825;stroke-width:1.5}' +
+    // 両側タイプ：幅が600px以下（スマホ）では原寸で表示し、横スクロールさせる
+    '.yg-wrap.yg-wide{container-type:inline-size}' +
+    '.yg-wrap .yg-hint{display:none;position:sticky;left:0;line-height:1.6;font-size:12px;color:#888;text-align:center;padding:2px 0 4px}' +
+    '@container (max-width:600px){.yg-wrap .yg-svg{width:var(--yg-w)!important;max-width:none;margin:0}.yg-wrap .yg-hint{display:block}}';
 
   // fit:true（既定）= 幅に合わせて縮小、false = 原寸（全画面表示用）
   function wrapHtml(D, opt) {
     opt = opt || {};
     var svg = render(D, opt);
     var w = svg.match(/width="(\d+(?:\.\d+)?)"/)[1];
-    var fit = opt.fit !== false;
-    return '<style>' + CSS + '</style><div class="yg-wrap' + (fit ? ' yg-fit' : '') + '" style="' + (fit ? 'max-width:' + w + 'px' : '') + '">' + svg + '</div>';
+    var fit = opt.fit !== false, wide = D.bracketType === 'double';
+    return '<style>' + CSS + '</style><div class="yg-wrap' + (fit ? ' yg-fit' : '') + (wide ? ' yg-wide' : '') + '" style="' +
+      (fit ? 'max-width:' + w + 'px;' : '') + (wide ? '--yg-w:' + w + 'px' : '') + '">' +
+      (wide ? '<div class="yg-hint">← 左右にスクロールできます →</div>' : '') + svg + '</div>';
   }
 
   var api = { version: VERSION, render: render, wrapHtml: wrapHtml, withParam: withParam, CSS: CSS };
