@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   // ── 見た目の定数（やぐらくん本体の左側タイプと同じ値）──
   var HEADER_H = 80, NAME_W = 188;
   var RED = '#c0392b', GRAY = '#555';
@@ -56,7 +56,10 @@
     var wLW = n > 64 ? 2.5 : n > 32 ? 3 : 4, bLW = n > 64 ? 1 : 1.5;
     var M = D.matches || {}, links = D.teamLinks || {}, opts = D.options || {}, sched = D.schedule || {};
     var tid = D.trackingId || D.id || '';
-    var labels = roundLabels(nr);
+    var isT5 = D.bracketType === 't5plus';
+    var labels = (D.roundNames && D.roundNames.length === nr) ? D.roundNames : roundLabels(nr);
+    // 5回戦以降タイプ：抽選が済んだ回戦までしか表示しない
+    var shownR = isT5 ? Math.max(1, Math.min(nr, D.roundsShown || 1)) : nr;
     var trims = D.trimRects || [];
     function inTrim(x, y) {
       for (var i = 0; i < trims.length; i++) { var t = trims[i]; if (x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2) return true; }
@@ -68,7 +71,7 @@
       return '<a class="yg-link ' + cls + '" href="' + esc(url) + '" target="' + target + '"' + (target === '_blank' ? ' rel="noopener"' : '') + '><title>' + esc(title) + '</title>';
     }
 
-    var W = 0, H = 0, minX = 0, slots = [];
+    var W = 0, H = 0, minX = 0, maxX = 0, slots = [];
     var body = [], links2 = [];
     function line(x1, y1, x2, y2, c, w) {
       body.push('<line x1="' + r1(x1) + '" y1="' + r1(y1) + '" x2="' + r1(x2) + '" y2="' + r1(y2) + '" stroke="' + c + '" stroke-width="' + w + '" stroke-linecap="round"/>');
@@ -82,7 +85,9 @@
       if (!(opts.showSchedule && sc && !mt.winner && mt.team1 && mt.team2) || inTrim(x, yM)) return;
       var ya = up ? [yM - 17, yM - 6] : [yM + 13, yM + 24];
       [sc.date || '', sc.venue || ''].forEach(function (t, i) {
-        if (t) body.push('<text class="yg-sched" x="' + r1(x) + '" y="' + r1(ya[i]) + '" font-size="10.5"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + ' fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(t) + '</text>');
+        if (!t) return;
+        if (!anchor) maxX = Math.max(maxX, x + textW(t, 10.5) + 8); // 右端で切れないよう表示範囲を広げる
+        body.push('<text class="yg-sched" x="' + r1(x) + '" y="' + r1(ya[i]) + '" font-size="10.5"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + ' fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">' + esc(t) + '</text>');
       });
     }
     function matchTitle(r, mt) {
@@ -140,7 +145,7 @@
     }
     function roundX(r) { return NAME_W + r * RW; }
 
-    W = NAME_W + (nr + 1) * RW + 160;
+    W = isT5 ? NAME_W + shownR * RW + (shownR === 4 ? 180 : 60) : NAME_W + (nr + 1) * RW + 160;
     H = HEADER_H + slots.length * RH + 50;
 
     // ── 校名と入場線 ──
@@ -160,7 +165,7 @@
     }
 
     // ── 各試合 ──
-    for (var r = 1; r <= nr; r++) {
+    for (var r = 1; r <= shownR; r++) {
       var cnt = n / Math.pow(2, r), x = roundX(r);
       for (var m2 = 0; m2 < cnt; m2++) {
         var key = r + '_' + m2, mt = M[key];
@@ -175,9 +180,12 @@
           body.push('<text x="' + r1(x + 5) + '" y="' + r1(sy2) + '" font-size="' + sfs + '" font-weight="bold" font-family="sans-serif" dominant-baseline="central" fill="' + (mt.winner === 2 ? RED : GRAY) + '">' + esc(mt.score2) + '</text>');
         }
         var oc = mt.winner ? RED : GRAY, ow = mt.winner ? wLW : bLW;
-        if (r < nr) line(x, yM, roundX(r + 1), yM, oc, ow);
+        if (r < shownR) line(x, yM, roundX(r + 1), yM, oc, ow);
+        else if (isT5 && r < nr) {
+          if (mt.winner) line(x, yM, x + 20, yM, oc, ow); // 次の回戦は抽選前：線の先は空白
+        }
         else {
-          line(x, yM, x + 20, yM, oc, ow);
+          if (!isT5 || mt.winner) line(x, yM, x + 20, yM, oc, ow);
           if (mt.winner) {
             var champ = mt.winner === 1 ? mt.team1 : mt.team2, cw = textW(champ, cfs) + 16, bx2 = x + 24;
             var box = '<rect x="' + r1(bx2) + '" y="' + r1(yM - 17) + '" width="' + r1(cw) + '" height="34" rx="6" fill="#fff8e1" stroke="#f9a825" stroke-width="2"/>' +
@@ -188,7 +196,7 @@
           }
         }
         labelText(key, x - 6, yM, 'end');                       // 試合メモ
-        schedText(key, mt, x + 5, yM, m2 % 2 === 0 || r === nr); // 試合前の日付・球場（次の縦線と重ならない側）
+        schedText(key, mt, x + 5, yM, m2 % 2 === 0 || r === shownR); // 試合前の日付・球場（次の縦線と重ならない側）
         // 詳報（試合前は展望など）へのリンク
         if (mt.url && !inTrim(x, yM)) {
           var hy1 = Math.min(yT, yM - 16) - 4, hy2 = Math.max(yB, yM + 16) + 4;
@@ -418,10 +426,19 @@
       }
     }
 
-    var vx = Math.floor(minX), VW = W - vx;
+    // ── やぐらの下の関連リンク（例：5回戦以降はこちら）──
+    var relSvg = '', rel = D.relatedLink;
+    if (rel && rel.url && rel.text) {
+      var rx = Math.max(minX, 0) + 12, rfs = 14, rw = textW(rel.text, rfs);
+      relSvg = aOpen(withParam(rel.url, tid ? tid + '_link' : ''), 'yg-rel', rel.text) +
+        '<rect class="yg-hit" x="' + r1(rx - 4) + '" y="' + (H - 34) + '" width="' + r1(rw + 26) + '" height="28" rx="4"/>' +
+        '<text x="' + r1(rx) + '" y="' + (H - 14) + '" font-size="' + rfs + '" font-weight="bold" fill="#1a5fb4" text-decoration="underline">' + esc(rel.text) + ' ›</text></a>';
+    }
+
+    var vx = Math.floor(minX), VW = Math.ceil(Math.max(W, maxX)) - vx;
     return '<svg class="yg-svg" xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' 0 ' + VW + ' ' + H + '" width="' + VW + '" height="' + H + '" role="img" aria-label="' + esc(ttl) + ' トーナメント表" font-family="' + esc(FONT) + '">' +
       '<rect x="' + vx + '" y="0" width="' + VW + '" height="' + H + '" fill="#fff"/>' +
-      body.join('') + trimSvg + tpSvg + titleSvg + updSvg + links2.join('') + '</svg>';
+      body.join('') + trimSvg + tpSvg + titleSvg + updSvg + links2.join('') + relSvg + '</svg>';
   }
 
   // 表示用CSS（埋め込み先と干渉しないよう .yg- で始まるクラスだけに当てる）
@@ -432,6 +449,7 @@
     '.yg-wrap .yg-hit{fill:transparent}' +
     '.yg-wrap .yg-link{cursor:pointer}' +
     '.yg-wrap .yg-team:hover text{fill:#1a5fb4}' +
+    '.yg-wrap .yg-rel:hover text{fill:#0b3d91}' +
     '.yg-wrap a.yg-team:hover .yg-hit{fill:rgba(26,95,180,.08)}' +
     '.yg-wrap .yg-match:hover .yg-hit,.yg-wrap .yg-match:focus .yg-hit{fill:rgba(249,168,37,.25);stroke:#f9a825;stroke-width:1.5}' +
     // 両側タイプ：幅が600px以下（スマホ）では原寸で表示し、横スクロールさせる
