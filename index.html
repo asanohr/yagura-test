@@ -7,46 +7,60 @@
 <title>トーナメント表</title>
 <style>
 html,body{margin:0;padding:0;background:#fff;font-family:'Hiragino Kaku Gothic ProN','Hiragino Sans',Meiryo,sans-serif}
-#yg-msg{padding:16px;color:#888;font-size:14px}
+.yg-msg{padding:16px;color:#888;font-size:14px}
 #yg-full{display:none;text-align:right;padding:4px 8px 0;font-size:13px}
 #yg-full a{color:#1a5fb4;text-decoration:none}
 #yg-full a:hover{text-decoration:underline}
+.yg-item + .yg-item{margin-top:16px;border-top:1px solid #eee;padding-top:8px}
 body.yg-standalone{padding:8px}
 </style>
 </head>
 <body>
 <div id="yg-full"><a id="yg-full-link" href="#" target="_blank" rel="noopener">⤢ 全画面で見る</a></div>
-<div id="yagura"><div id="yg-msg">読み込み中…</div></div>
+<div id="yagura"><div class="yg-msg">読み込み中…</div></div>
 <script src="yagura-render.js"></script>
 <script>
 (function () {
-  // やぐらくんPro 表示ページ：index.html?data=大会ID.json
+  // やぐらくんPro 表示ページ
+  //   index.html?data=大会ID.json            … やぐら1つ
+  //   index.html?data=A.json,B.json,C.json   … 複数のやぐらを上から順に縦に並べる
   var params = new URLSearchParams(location.search);
-  var dataFile = params.get('data') || '';
+  var raw = params.get('data') || '';
+  var files = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 10);
   var inFrame = window.parent !== window;
   var box = document.getElementById('yagura');
   function sendHeight() {
     if (inFrame) window.parent.postMessage({ yaguraHeight: Math.ceil(document.body.getBoundingClientRect().height) + 2 }, '*');
   }
-  if (!/^[A-Za-z0-9_\-]+\.json$/.test(dataFile)) {
-    box.innerHTML = '<div id="yg-msg">表示するデータが指定されていません</div>'; sendHeight(); return;
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  if (!files.length || files.some(function (f) { return !/^[A-Za-z0-9_\-]+\.json$/.test(f); })) {
+    box.innerHTML = '<div class="yg-msg">表示するデータが指定されていません</div>'; sendHeight(); return;
   }
   if (!inFrame) document.body.className = 'yg-standalone';
-  fetch(dataFile + '?t=' + Date.now())
-    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function (d) {
-      if (d.name) document.title = d.name + ' トーナメント表';
-      // iframe内：幅に合わせて縮小。単独表示（全画面）：原寸で表示して拡大・スクロールできるようにする
-      box.innerHTML = YaguraRender.wrapHtml(d, { target: '_top', fit: inFrame });
-      if (inFrame) {
-        document.getElementById('yg-full-link').href = location.pathname + '?data=' + encodeURIComponent(dataFile);
-        document.getElementById('yg-full').style.display = 'block';
-      }
-      sendHeight();
-    })
-    .catch(function (e) {
-      box.innerHTML = '<div id="yg-msg">トーナメント表を読み込めませんでした（' + e.message + '）</div>'; sendHeight();
-    });
+  // 枠を先に並べておき、読み込めたものから表示する（1つ失敗しても他は表示）
+  box.innerHTML = files.map(function (f, i) { return '<div class="yg-item" id="yg-item-' + i + '"><div class="yg-msg">読み込み中…</div></div>'; }).join('');
+  var t = Date.now();
+  var jobs = files.map(function (f, i) {
+    var el = document.getElementById('yg-item-' + i);
+    return fetch(f + '?t=' + t)
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) {
+        if (i === 0 && d.name) document.title = d.name + ' トーナメント表';
+        // iframe内：幅に合わせて縮小。単独表示（全画面）：原寸で表示して拡大・スクロールできるようにする
+        el.innerHTML = YaguraRender.wrapHtml(d, { target: '_top', fit: inFrame });
+      })
+      .catch(function (e) {
+        el.innerHTML = '<div class="yg-msg">トーナメント表を読み込めませんでした（' + esc(f) + '：' + esc(e.message) + '）</div>';
+      })
+      .then(sendHeight);
+  });
+  Promise.all(jobs).then(function () {
+    if (inFrame) {
+      document.getElementById('yg-full-link').href = location.pathname + '?data=' + files.map(encodeURIComponent).join(',');
+      document.getElementById('yg-full').style.display = 'block';
+    }
+    sendHeight();
+  });
   window.addEventListener('resize', sendHeight);
   window.addEventListener('load', sendHeight);
 })();
