@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
   // ── 見た目の定数（やぐらくん本体の左側タイプと同じ値）──
   var HEADER_H = 80, NAME_W = 188;
   var RED = '#c0392b', GRAY = '#555';
@@ -414,31 +414,43 @@
     // ── 大会名 ──
     var tc = D.titleConfig || {}, ttl = tc.text || D.name || '';
     var tfs2 = tc.fontSize > 0 ? tc.fontSize : (n > 64 ? 18 : n > 16 ? 19 : 20);
-    var titleSvg = ttl ? '<text x="' + r1(tc.x == null ? W / 2 : tc.x) + '" y="' + (tc.y != null ? tc.y : 52) + '" font-size="' + tfs2 + '" font-weight="bold" text-anchor="' + (tc.x == null ? 'middle' : 'start') + '" fill="#000">' + esc(ttl) + '</text>' : '';
+    var titleSvg = (ttl && !tc.hidden) ? '<text x="' + r1(tc.x == null ? W / 2 : tc.x) + '" y="' + (tc.y != null ? tc.y : 52) + '" font-size="' + tfs2 + '" font-weight="bold" text-anchor="' + (tc.x == null ? 'middle' : 'start') + '" fill="#000">' + esc(ttl) + '</text>' : '';
 
     // ── 更新日時（設定でONのときだけ）──
+    // 切り出し（この範囲だけ残す）
+    var crop = D.cropRect && D.cropRect.x2 - D.cropRect.x1 >= 20 && D.cropRect.y2 - D.cropRect.y1 >= 20 ? D.cropRect : null;
+    var hasUpd = !!(opts.showUpdated && D.updatedAt), hasRel = !!(D.relatedLink && D.relatedLink.url && D.relatedLink.text);
+    var footY = crop ? crop.y2 + 22 : H - 14;               // 更新日時・関連リンクの文字の位置
+    var footL = crop ? crop.x1 + 12 : Math.max(minX, 0) + 12; // 左端
+    var footR = crop ? crop.x2 - 10 : W - 10;                // 右端
     var updSvg = '';
     if (opts.showUpdated && D.updatedAt) {
       var d = new Date(D.updatedAt);
       if (!isNaN(d)) {
         var txt = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + d.getHours() + '時' + ('0' + d.getMinutes()).slice(-2) + '分更新';
-        updSvg = '<text x="' + (W - 10) + '" y="' + (H - 14) + '" font-size="12" text-anchor="end" fill="#888">' + esc(txt) + '</text>';
+        updSvg = '<text x="' + r1(footR) + '" y="' + r1(footY) + '" font-size="12" text-anchor="end" fill="#888">' + esc(txt) + '</text>';
       }
     }
 
     // ── やぐらの下の関連リンク（例：5回戦以降はこちら）──
     var relSvg = '', rel = D.relatedLink;
     if (rel && rel.url && rel.text) {
-      var rx = Math.max(minX, 0) + 12, rfs = 14, rw = textW(rel.text, rfs);
+      var rx = footL, rfs = 14, rw = textW(rel.text, rfs);
       relSvg = aOpen(withParam(rel.url, tid ? tid + '_link' : ''), 'yg-rel', rel.text) +
-        '<rect class="yg-hit" x="' + r1(rx - 4) + '" y="' + (H - 34) + '" width="' + r1(rw + 26) + '" height="28" rx="4"/>' +
-        '<text x="' + r1(rx) + '" y="' + (H - 14) + '" font-size="' + rfs + '" font-weight="bold" fill="#1a5fb4" text-decoration="underline">' + esc(rel.text) + ' ›</text></a>';
+        '<rect class="yg-hit" x="' + r1(rx - 4) + '" y="' + r1(footY - 20) + '" width="' + r1(rw + 26) + '" height="28" rx="4"/>' +
+        '<text x="' + r1(rx) + '" y="' + r1(footY) + '" font-size="' + rfs + '" font-weight="bold" fill="#1a5fb4" text-decoration="underline">' + esc(rel.text) + ' ›</text></a>';
     }
 
-    var vx = Math.floor(minX), VW = Math.ceil(Math.max(W, maxX)) - vx;
-    return '<svg class="yg-svg" xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' 0 ' + VW + ' ' + H + '" width="' + VW + '" height="' + H + '" role="img" aria-label="' + esc(ttl) + ' トーナメント表" font-family="' + esc(FONT) + '">' +
-      '<rect x="' + vx + '" y="0" width="' + VW + '" height="' + H + '" fill="#fff"/>' +
-      body.join('') + trimSvg + tpSvg + titleSvg + updSvg + links2.join('') + relSvg + '</svg>';
+    var vx = Math.floor(minX), vy = 0, VW = Math.ceil(Math.max(W, maxX)) - vx, VH = H;
+    if (crop) { // 範囲の外は表示しない（更新日時・関連リンクがあれば範囲の下に1行足す）
+      vx = Math.round(crop.x1); vy = Math.round(crop.y1); VW = Math.round(crop.x2 - crop.x1); VH = Math.round(crop.y2 - crop.y1) + (hasUpd || hasRel ? 32 : 0);
+    }
+    return '<svg class="yg-svg" xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + VW + ' ' + VH + '" width="' + VW + '" height="' + VH + '" role="img" aria-label="' + esc(ttl) + ' トーナメント表" font-family="' + esc(FONT) + '">' +
+      '<rect x="' + vx + '" y="' + vy + '" width="' + VW + '" height="' + VH + '" fill="#fff"/>' +
+      body.join('') + trimSvg + tpSvg + titleSvg +
+      (crop && (hasUpd || hasRel)
+        ? links2.join('') + '<rect x="' + vx + '" y="' + Math.round(crop.y2) + '" width="' + VW + '" height="40" fill="#fff"/>' + updSvg + relSvg // 範囲の下の行は白地にする
+        : updSvg + links2.join('') + relSvg) + '</svg>';
   }
 
   // 表示用CSS（埋め込み先と干渉しないよう .yg- で始まるクラスだけに当てる）
