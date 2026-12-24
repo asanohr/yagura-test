@@ -26,7 +26,7 @@ body.yg-standalone{padding:8px}
   var inFrame = window.parent !== window;
   var box = document.getElementById('yagura');
   function sendHeight() {
-    if (inFrame) window.parent.postMessage({ yaguraHeight: Math.ceil(document.body.getBoundingClientRect().height) + 2 }, '*');
+    if (inFrame) window.parent.postMessage({ type: 'koya-resize', height: Math.ceil(document.body.getBoundingClientRect().height) + 2 }, '*');
   }
   if (!/^[A-Za-z0-9_\-]+\.json$/.test(dataFile)) {
     box.innerHTML = '<div id="yg-msg">表示するデータが指定されていません</div>'; sendHeight(); return;
